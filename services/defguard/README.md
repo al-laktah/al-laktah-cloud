@@ -57,7 +57,7 @@ The location, Pocket ID sign-in, groups, second factor and devices come next, in
 All of this is done in core's web app, signed in as the break-glass admin, and lives in core's database, so a restore brings it back. The order matters: a location can only use a second-factor flow that already exists, and the gateway is adopted into a location.
 
 1. **Sign-in through Pocket ID.**
-   1. In Pocket ID, create a user group `defguard` with yourself and everyone who will use the VPN. Add an OIDC client called Defguard, allowed for that group only, with three callback URLs:
+   1. In Pocket ID, create a user group `defguard` with yourself and everyone who will use the VPN. Mark each of those users' email address as verified: under **Settings → Users**, open the user and press the yellow envelope next to **Email** until it turns green, then save. Pocket ID marks addresses unverified unless told otherwise, and Defguard won't create or link an account for an address the provider calls unverified (*Provider did not verify the email address*). Use that admin page for your own account too: your account page ignores the switch. Add an OIDC client called Defguard, allowed for that group only, with three callback URLs:
       - `https://defguard.<domain>/auth/callback` (signing in to core)
       - `https://vpn.<domain>/openid/callback` (enrolling a device)
       - `https://vpn.<domain>/openid/mfa/callback` (the second factor when connecting)
@@ -87,7 +87,7 @@ All of this is done in core's web app, signed in as the break-glass admin, and l
    2. Signed in with Pocket ID, enroll the Mac (Defguard's desktop client, 2.2.3 or later) and the iPhone (the mobile app, 2.2 or later) through `https://vpn.<domain>`.
    3. In `~/.ssh/config`, copy each VM's `Host` block and add `-nb` to the copy's name (`oracle-nb`, `watchtower-nb`, `netbird-nb`): those keep the NetBird names. Then change the original blocks' `HostName` to each VM's private IP (`terraform output private_ips`). `ssh <host>` now goes over Defguard, and `ssh <host>-nb` over NetBird.
 8. **The break-glass admin:** in its profile, set up an authenticator app and save the setup key in the item (as a one-time password field). Enroll one device under this account too, so a connection that doesn't need Pocket ID exists.
-9. **Friends:** add each one to Pocket ID's `defguard` group. They install Defguard's client, sign in with Pocket ID at `https://vpn.<domain>` (public, so no VPN needed), and enroll; that creates their account. Then add the account to `users`, and they can connect. They never need core itself.
+9. **Friends:** add each one to Pocket ID's `defguard` group, with their email address marked as verified (step 1). They install Defguard's client, sign in with Pocket ID at `https://vpn.<domain>` (public, so no VPN needed), and enroll; that creates their account. Then add the account to `users`, and they can connect. They never need core itself.
 
 ### Checks
 
