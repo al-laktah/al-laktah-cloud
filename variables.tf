@@ -163,6 +163,11 @@ variable "netbird_dns_name" {
   type        = string
 }
 
+variable "defguard_dns_name" {
+  description = "Fully qualified hostname for Defguard's public parts on the NetBird VM, e.g. \"vpn.example.com\": the edge (enrollment, HTTPS) and the gateway (WireGuard)."
+  type        = string
+}
+
 variable "backup_bucket_name" {
   description = "Bucket the VM may write backups to (created by bootstrap/). Must match backup_bucket_name there."
   type        = string

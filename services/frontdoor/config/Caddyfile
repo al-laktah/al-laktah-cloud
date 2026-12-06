@@ -1,0 +1,11 @@
+# The NetBird VM's sites, one file each under sites/. {$DOMAIN} comes from
+# services/config.env.
+{
+	servers {
+		# UDP 443 belongs to Defguard's gateway (WireGuard), so no HTTP/3 here: browsers
+		# would otherwise be told to try QUIC on a port that isn't Caddy's.
+		protocols h1 h2
+	}
+}
+
+import sites/*.caddy

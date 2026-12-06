@@ -4,17 +4,17 @@
 
 A separate, Always Free AMD micro VM (`watchtower.tf`) watches the main VM from outside, because a VM that hangs can't report on itself. It runs two containers:
 
-- **Gatus** checks `wiki`, `cloud`, `netbox`, `auth`, `shorti`, `umami` (its public tracker) and `netbird` over HTTPS and the main VM's SSH port, every minute. The VPN-only sites and SSH are checked across the VCN, at the main VM's private IP (`MAIN_VM_PRIVATE_IP`); the public sites over the internet, the way visitors reach them. It sends an alert to your phone through [ntfy](https://ntfy.sh) after 3 failed checks in a row, or when a certificate has less than 10 days left. It sends another when things recover.
+- **Gatus** checks `wiki`, `cloud`, `netbox`, `defguard`, `auth`, `shorti`, `umami` (its public tracker), `netbird` and `vpn` (Defguard's edge, which must also be connected to core) over HTTPS, the main VM's SSH port, and `vpn gateway` (Defguard's gateway, which must be connected to core), every minute. The VPN-only sites and SSH are checked across the VCN, at the main VM's private IP (`MAIN_VM_PRIVATE_IP`), and the gateway at the NetBird VM's (`NETBIRD_VM_PRIVATE_IP`); the public sites over the internet, the way visitors reach them. It sends an alert to your phone through [ntfy](https://ntfy.sh) after 3 failed checks in a row, or when a certificate has less than 10 days left. It sends another when things recover.
 - **backup-check** verifies the backups of both VMs every day at 06:00 UTC, first the main VM's, then the NetBird VM's:
   1. The latest backup is less than 26 hours old.
   2. The repository passes `restic check`, which also downloads and verifies a different quarter of all backup data each day (all of it every 4 days).
-  3. The databases restore: Pocket ID's and shorti's SQLite files pass an integrity check, and the dumps of Outline, NetBox and Umami load into a throwaway Postgres (NetBox's must hold at least one user, Umami's at least one website). For NetBird, every SQLite database passes an integrity check, and the store still holds your account.
+  3. The databases restore: Pocket ID's and shorti's SQLite files pass an integrity check, and the dumps of Outline, NetBox, Umami and Defguard load into a throwaway Postgres (NetBox's must hold at least one user, Umami's at least one website, Defguard's at least one location). For NetBird, every SQLite database passes an integrity check, and the store still holds your account.
 
   It reports each result to Gatus, as `nightly backup` and `netbird backup`. Gatus alerts on a failure, and also if no result arrives for 26 hours.
 
 The watchtower can only **read** the backups buckets (`backup.tf`). Every restic command runs with `--no-lock`, so it never writes, and it couldn't damage the backups even if it went wrong.
 
-The Gatus dashboard is published on port 8080. The watchtower's firewall lets in only the main VM (for Homepage's Gatus tile); your devices reach the dashboard over NetBird, which that firewall never sees.
+The Gatus dashboard is published on port 8080. The watchtower's firewall lets in the main VM (for Homepage's Gatus tile) and the NetBird VM, whose address devices on Defguard arrive with; devices on NetBird reach the dashboard directly, which that firewall never sees.
 
 ## One-time setup
 

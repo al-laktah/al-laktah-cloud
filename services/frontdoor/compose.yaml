@@ -1,0 +1,39 @@
+# The NetBird VM's front door: one Caddy for every public site on that VM, so neither
+# VPN's stack depends on the other's. It serves NetBird (services/netbird) and
+# Defguard's edge (services/defguard-edge), and gets and renews their certificates.
+# UDP 443 belongs to Defguard's gateway (WireGuard), so this Caddy publishes only TCP.
+name: frontdoor
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in services/config.env}
+    labels:
+      # deploy.sh fingerprints the stack, so a changed site file recreates Caddy.
+      stack-hash: ${STACK_HASH:-}
+    volumes:
+      - ./config:/etc/caddy:ro # the folder, not single files (see edge/compose.yaml)
+      - caddy-data:/data # certificates and ACME account
+      - caddy-config:/config
+    networks:
+      netbird:
+        # NetBird's server trusts forwarded client IPs only from this address, which
+        # its network keeps free for Caddy (services/netbird/compose.yaml).
+        ipv4_address: 172.30.0.10
+      web: {} # Defguard's edge is reached here as defguard-edge
+
+volumes:
+  caddy-data:
+  caddy-config:
+
+networks:
+  netbird:
+    external: true
+    name: netbird_default
+  web:
+    external: true

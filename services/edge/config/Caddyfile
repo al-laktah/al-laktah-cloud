@@ -2,7 +2,8 @@
 
 # For sites that answer only over the VPN: put `import vpn_only` at the top of the
 # site block. NetBird gives every device an address in 100.64.0.0/10, and
-# private_ranges covers the VCN (the watchtower's checks) and Docker's own networks.
+# private_ranges covers the VCN (the watchtower's checks, and Defguard's devices, which
+# its gateway masquerades as the small VM's VCN address) and Docker's own networks.
 # Anyone else gets a 403. The name stays in public DNS, so certificates keep renewing.
 (vpn_only) {
 	@outside not remote_ip 100.64.0.0/10 private_ranges

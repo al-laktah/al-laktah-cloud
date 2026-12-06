@@ -8,22 +8,25 @@ services:
     image: twinproduction/gatus:v5.37.0
     restart: unless-stopped
     ports:
-      # Dashboard and API on every interface, but only two ways in: OCI's firewall lets
-      # just the main VM through, across the VCN (Homepage's Gatus widget), and your
-      # devices come in over NetBird. Nothing reaches it from the internet.
+      # Dashboard and API on every interface, but only a few ways in: OCI's firewall
+      # lets through just the main VM, across the VCN (Homepage's Gatus widget), and
+      # the small VM (Defguard's gateway, for your devices); devices also come in over
+      # NetBird. Nothing reaches it from the internet.
       - "8080:8080"
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in services/config.env}
       NTFY_TOPIC: ${NTFY_TOPIC:?missing from .env.tpl}
       GATUS_PUSH_TOKEN: ${GATUS_PUSH_TOKEN:?missing from .env.tpl}
       MAIN_VM_PRIVATE_IP: ${MAIN_VM_PRIVATE_IP:?set in services/config.env}
-    # The VPN-only sites answer only NetBird and VCN addresses, so Gatus reaches them
+      NETBIRD_VM_PRIVATE_IP: ${NETBIRD_VM_PRIVATE_IP:?set in services/config.env} # Defguard's gateway
+    # The VPN-only sites answer only VPN and VCN addresses, so Gatus reaches them
     # across the VCN: these names point straight at the main VM's private IP. The public
     # sites (auth, shorti) are checked over the internet, the way visitors reach them.
     extra_hosts:
       - "wiki.${DOMAIN}:${MAIN_VM_PRIVATE_IP}"
       - "cloud.${DOMAIN}:${MAIN_VM_PRIVATE_IP}"
       - "netbox.${DOMAIN}:${MAIN_VM_PRIVATE_IP}"
+      - "defguard.${DOMAIN}:${MAIN_VM_PRIVATE_IP}"
     volumes:
       - ./gatus:/config:ro
       - gatus-data:/data # check history (SQLite)

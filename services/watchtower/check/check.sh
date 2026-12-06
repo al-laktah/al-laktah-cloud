@@ -108,9 +108,16 @@ main)
   step="the Umami database has no websites"
   [ "$(pg --dbname=umami --tuples-only --no-align -c 'SELECT count(*) FROM website WHERE deleted_at IS NULL')" -gt 0 ]
   pageviews=$(pg --dbname=umami --tuples-only --no-align -c 'SELECT count(*) FROM website_event WHERE event_type = 1')
+
+  step="the Defguard database dump did not load into Postgres"
+  pg -c 'CREATE ROLE defguard' -c 'CREATE DATABASE defguard OWNER defguard'
+  pg --dbname=defguard --file=/restore/staging/defguard.sql >/dev/null
+  step="the Defguard database has no locations" # at least the VPN's location
+  [ "$(pg --dbname=defguard --tuples-only --no-align -c 'SELECT count(*) FROM wireguard_network')" -gt 0 ]
+  vpn_devices=$(pg --dbname=defguard --tuples-only --no-align -c 'SELECT count(*) FROM device')
   su-exec postgres pg_ctl --pgdata=/tmp/pg --silent --wait stop
 
-  summary="snapshot ${age_hours}h old, $documents Outline documents, $devices NetBox devices, $pageviews Umami page views, data part $part/4 verified"
+  summary="snapshot ${age_hours}h old, $documents Outline documents, $devices NetBox devices, $pageviews Umami page views, $vpn_devices Defguard devices, data part $part/4 verified"
   ;;
 netbird)
   # store.db must be there; every other database that was backed up must be healthy too.

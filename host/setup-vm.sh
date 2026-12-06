@@ -12,11 +12,17 @@
 # To join the VM to NetBird, pass a setup key from the dashboard, and open WireGuard's
 # port (see services/netbird/README.md, "Behind NetBird"):
 #   ssh <host> 'sudo NETBIRD_URL=https://netbird.example.com NETBIRD_SETUP_KEY=<key> OPEN_UDP_PORTS=51820 bash -s' < host/setup-vm.sh
+# The NetBird VM also runs Defguard's gateway and DNS server (services/defguard-edge)
+# with host networking: open DNS and the gateway's gRPC and health ports, and let
+# traffic from its WireGuard interface through to the VCN:
+#   ssh <host> 'sudo OPEN_UDP_PORTS="3478 51820 53" OPEN_TCP_PORTS="50066 50067 53" FORWARD_INTERFACES=wg0 bash -s' < host/setup-vm.sh
 # Running it again is safe, it only does what is still missing.
 set -euo pipefail
 
 OPEN_WEB_PORTS=${OPEN_WEB_PORTS:-yes}
 OPEN_UDP_PORTS=${OPEN_UDP_PORTS:-}       # extra UDP ports to open, separated by spaces
+OPEN_TCP_PORTS=${OPEN_TCP_PORTS:-}       # extra TCP ports to open, separated by spaces
+FORWARD_INTERFACES=${FORWARD_INTERFACES:-} # VPN interfaces whose traffic may be routed on, e.g. wg0
 NETBIRD_URL=${NETBIRD_URL:-}             # your NetBird server, e.g. https://netbird.example.com
 NETBIRD_SETUP_KEY=${NETBIRD_SETUP_KEY:-} # set both to join the VM to NetBird
 
@@ -96,6 +102,17 @@ for port in $OPEN_UDP_PORTS; do
 	open_port udp "$port"
 done
 
+for port in $OPEN_TCP_PORTS; do
+	case $port in
+	'' | *[!0-9]*)
+		echo "OPEN_TCP_PORTS must be port numbers, got: $port" >&2
+		exit 1
+		;;
+	esac
+	echo "== Opening TCP port $port"
+	open_port tcp "$port"
+done
+
 echo "== Installing Docker"
 if ! command -v docker >/dev/null; then
 	install -m 0755 -d /etc/apt/keyrings
@@ -115,6 +132,42 @@ if [ ! -f /etc/docker/daemon.json ]; then
 	echo '{ "log-driver": "local" }' > /etc/docker/daemon.json
 	systemctl restart docker
 fi
+
+# Traffic a VPN gateway routes from its interface into the VCN passes the FORWARD
+# chain, where Docker's DROP policy and Oracle's final REJECT would stop it. Docker
+# runs its DOCKER-USER chain first, for exactly this kind of rule. The rules also go
+# into the rules file (by hand, as in open_port), so they come back after a reboot.
+allow_forward() { # allow_forward <interface>
+	local rule declared
+	for rule in "-i $1 -j ACCEPT" "-o $1 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"; do
+		# shellcheck disable=SC2086
+		if ! iptables -C DOCKER-USER $rule 2>/dev/null; then
+			iptables -I DOCKER-USER $rule
+		fi
+		if [ -f "$RULES" ] && ! grep -qxF -- "-A DOCKER-USER $rule" "$RULES"; then
+			declared=0
+			if grep -q '^:DOCKER-USER ' "$RULES"; then declared=1; fi
+			# Declare the chain at the top of the filter table, and add the rule just
+			# before that table's COMMIT.
+			awk -v rule="-A DOCKER-USER $rule" -v declared="$declared" '
+				/^\*filter$/ { print; if (!declared) print ":DOCKER-USER - [0:0]"; infilter = 1; next }
+				infilter && /^COMMIT$/ { print rule; infilter = 0 }
+				{ print }' "$RULES" > "$RULES.new"
+			mv "$RULES.new" "$RULES"
+		fi
+	done
+}
+
+for iface in $FORWARD_INTERFACES; do
+	case $iface in
+	'' | *[!A-Za-z0-9_.-]*)
+		echo "FORWARD_INTERFACES must be interface names, got: $iface" >&2
+		exit 1
+		;;
+	esac
+	echo "== Letting traffic from $iface be routed on"
+	allow_forward "$iface"
+done
 
 if [ -n "$NETBIRD_SETUP_KEY" ]; then
 	echo "== Joining NetBird"

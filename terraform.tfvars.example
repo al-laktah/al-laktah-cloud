@@ -6,6 +6,7 @@ cloudflare_zone_id  = "0123456789abcdef0123456789abcdef" # dashboard -> domain -
 dns_name            = "cloud.example.com"
 watchtower_dns_name = "watchtower.example.com"
 netbird_dns_name    = "netbird.example.com"
+defguard_dns_name   = "vpn.example.com" # Defguard's edge and gateway, also on the NetBird VM
 
 # Public keys allowed to SSH in as "ubuntu". Security-key (sk-*) keys work too.
 ssh_public_keys = [

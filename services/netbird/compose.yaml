@@ -2,33 +2,11 @@
 # micro, see netbird.tf). Devices use it to log in and to find each other. Their
 # traffic goes directly between them when it can, and through the relay here when
 # it can't. Modelled on what NetBird's getting-started.sh generates for an
-# external Caddy, with the secrets moved to 1Password.
+# external Caddy, with the secrets moved to 1Password. That Caddy is the VM's front
+# door (services/frontdoor), shared with Defguard's edge; it joins this stack's network.
 name: netbird
 
 services:
-  # This VM serves nothing else, so the stack brings its own Caddy instead of the
-  # edge stack, and Caddy reaches the other containers over the stack's own network.
-  caddy:
-    image: caddy:2.11-alpine
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp" # HTTP/3
-    environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in services/config.env}
-    labels:
-      # deploy.sh fingerprints the stack, so a changed Caddyfile recreates Caddy.
-      stack-hash: ${STACK_HASH:-}
-    volumes:
-      - ./caddy:/etc/caddy:ro # the folder, not the file (see edge/compose.yaml)
-      - caddy-data:/data # certificate and ACME account
-      - caddy-config:/config
-    networks:
-      default:
-        # Fixed, so the server can trust forwarded client IPs from Caddy and nobody else.
-        ipv4_address: 172.30.0.10
-
   # Management, signal, relay and STUN in one process.
   server:
     image: netbirdio/netbird-server:0.83.1
@@ -130,8 +108,6 @@ configs:
 
 volumes:
   data:
-  caddy-data:
-  caddy-config:
   backup-cache:
 
 networks:
@@ -139,6 +115,7 @@ networks:
     ipam:
       config:
         - subnet: 172.30.0.0/24
-          # Other containers get addresses from the top half only, so none of them
-          # can take Caddy's fixed one while Caddy is being recreated.
+          # The front door's Caddy (services/frontdoor) joins with the fixed address
+          # 172.30.0.10, which the server trusts for forwarded client IPs. Containers
+          # get addresses from the top half only, so none of them can take it.
           ip_range: 172.30.0.128/25

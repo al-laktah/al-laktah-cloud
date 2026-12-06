@@ -43,6 +43,10 @@ echo "== Umami database"
 PGHOST=$UMAMI_PGHOST PGUSER=umami PGDATABASE=umami PGPASSWORD=$UMAMI_PGPASSWORD \
   pg_dump --clean --if-exists --no-owner --file /staging/umami.sql
 
+echo "== Defguard database"
+PGHOST=$DEFGUARD_PGHOST PGUSER=defguard PGDATABASE=defguard PGPASSWORD=$DEFGUARD_PGPASSWORD \
+  pg_dump --clean --if-exists --no-owner --file /staging/defguard.sql
+
 echo "== SQLite databases"
 sqlite_backup /src/pocket-id/pocket-id.db /staging/pocket-id.db
 sqlite_backup /src/shorti/andy.db /staging/shorti.db

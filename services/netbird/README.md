@@ -2,11 +2,10 @@
 
 [← All services](../README.md)
 
-The VPN's control server runs on the second Always Free AMD micro VM (`netbird.tf`). [NetBird](https://netbird.io) builds a WireGuard mesh between your devices. This server signs them in, tells them how to reach each other, and relays their traffic only when no direct connection is possible. The stack has four containers:
+NetBird was the cloud's VPN until [Defguard](../defguard/README.md) took over; it stays, fully working, as the fallback (see [Switching back to NetBird](../defguard/README.md#switching-back-to-netbird)). Its control server runs on the second Always Free AMD micro VM (`netbird.tf`). [NetBird](https://netbird.io) builds a WireGuard mesh between your devices. This server signs them in, tells them how to reach each other, and relays their traffic only when no direct connection is possible. The stack has three containers, behind the VM's [front door](../frontdoor/README.md), a Caddy shared with Defguard's edge:
 
 - **server:** NetBird's combined server: management, signal, relay and STUN in one process. Its config is written in `compose.yaml`, with the secrets filled in from 1Password.
 - **dashboard:** the web UI, where you manage devices, users and access policies.
-- **caddy:** a Caddy of its own that gets the HTTPS certificate for `netbird.<domain>`. It sends gRPC (HTTP/2 without TLS, `h2c`), the relay and the API to the server, and everything else to the dashboard.
 - **backup:** NetBird's nightly backups (see [NetBird's backups](#netbirds-backups)).
 
 Sign-in uses NetBird's built-in identity provider, and Pocket ID can be added as an extra way to sign in. Keep the built-in admin account even then: it still works when the main VM, and with it Pocket ID, is down.
@@ -29,6 +28,7 @@ Sign-in uses NetBird's built-in identity provider, and Pocket ID can be added as
 5. **Deploy, then claim the server right away.** Until the first account exists, whoever opens the dashboard first can create it.
    ```sh
    services/deploy.sh netbird
+   services/deploy.sh frontdoor   # the VM's Caddy, which serves netbird.<domain>
    ```
    Open `https://netbird.<domain>`, create your admin account and save its password in 1Password.
 6. **Your first device:** install the [NetBird client](https://docs.netbird.io/get-started/install), then connect it to your server, not NetBird's cloud:

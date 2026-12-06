@@ -1,0 +1,6 @@
+# Defguard's edge (services/defguard-edge): device enrollment and the clients'
+# configuration. Public by design; core, the management app, stays private on the main
+# VM. Caddy passes the defguard-* headers the clients rely on through unchanged.
+vpn.{$DOMAIN} {
+	reverse_proxy defguard-edge:8080
+}

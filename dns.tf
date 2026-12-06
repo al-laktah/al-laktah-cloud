@@ -34,6 +34,18 @@ resource "cloudflare_dns_record" "netbird" {
   proxied = false
 }
 
+# Defguard's public parts, also on the NetBird VM (defguard.tf): the edge (enrollment,
+# HTTPS) and the gateway (WireGuard). DNS only, since WireGuard is UDP.
+resource "cloudflare_dns_record" "defguard" {
+  zone_id = var.cloudflare_zone_id
+  name    = var.defguard_dns_name
+  type    = "A"
+  content = oci_core_instance.netbird.public_ip
+  ttl     = 1
+  comment = "Managed by Terraform (al-laktah-cloud)"
+  proxied = false
+}
+
 # One A record per website served from the VM, following its public IP the same way.
 
 resource "cloudflare_dns_record" "services" {

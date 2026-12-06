@@ -1,0 +1,123 @@
+# Defguard's public half, on the small VM next to NetBird: the edge (device enrollment
+# and the sign-in to connect, at vpn.<domain> behind the front door's Caddy) and the
+# gateway (WireGuard itself, on UDP 443). Core, on the main VM, connects to both over
+# gRPC (edge 50051, gateway 50066, allowed only from the main VM by the defguard NSG),
+# adopts them and pushes their configuration. Neither stores anything but the
+# certificates core issued them. Plus a DNS server for devices on the VPN.
+name: defguard-edge
+
+services:
+  edge:
+    image: ghcr.io/defguard/defguard-proxy:2.2.1
+    restart: unless-stopped
+    # HTTP on 8080 for the front door's Caddy, which handles HTTPS. In the setup wizard,
+    # "Do not configure SSL" keeps it that way.
+    ports:
+      - "50051:50051" # gRPC from core
+    labels:
+      stack-hash: ${STACK_HASH:-}
+    volumes:
+      # The certificate core issues when it adopts the edge. Not backed up: if it's
+      # lost, delete the edge in core and adopt it again.
+      - edge-certs:/etc/defguard/certs
+    networks:
+      web:
+        aliases:
+          - defguard-edge # the name the front door's Caddy proxies to
+
+  gateway:
+    image: ghcr.io/defguard/gateway:2.2.0
+    restart: unless-stopped
+    # WireGuard is a network interface (wg0) on the VM itself, and the gateway manages
+    # its own nftables rules (the access rules) and loads the NAT rule below, so it runs
+    # in the host's network with the right to change it. The host's firewall must let
+    # wg0 forward (setup-vm.sh's FORWARD_INTERFACES=wg0).
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    environment:
+      DEFGUARD_GRPC_PORT: 50066 # from core
+      HEALTH_PORT: 50067 # 200 when connected to core, 503 when not; for Gatus
+      # Devices' traffic leaves with this VM's own address, so the VCN needs no route
+      # back to the VPN's addresses, and Caddy's vpn_only lets it in. Not with the
+      # gateway's own DEFGUARD_MASQUERADE: its rule ("oifname != lo") rewrites every
+      # connection leaving the VM, including the internet's traffic to NetBird's
+      # containers, which would then see a Docker address instead of the client's (and
+      # NetBird's STUN would break). The vpn_nat rule matches only traffic from wg0.
+      # The gateway runs POST_UP at every start, split on spaces, without a shell.
+      POST_UP: nft -f /etc/defguard/vpn_nat.nft
+      # Stopping the gateway takes wg0 down with it. Upstream's default leaves the
+      # interface and its peers in place, so devices would stay connected.
+      DEFGUARD_CLEAN_ON_QUIT: "true"
+      # How long WireGuard keeps running when core is unreachable (a restart, an update,
+      # the main VM rebooting). Upstream's default is 30 s. The cost: a device revoked
+      # while core is away keeps its access until this runs out.
+      DEFGUARD_CORE_DISCONNECT_GRACE_PERIOD: 600
+    configs:
+      - source: vpn_nat
+        target: /etc/defguard/vpn_nat.nft
+    labels:
+      # Recreates the gateway when the NAT rule (or anything else in the stack)
+      # changes: a few seconds without the VPN, then devices reconnect by themselves.
+      stack-hash: ${STACK_HASH:-}
+    volumes:
+      # Like the edge's: if it's lost, delete the gateway in core and adopt it again.
+      - gateway-certs:/etc/defguard/certs
+
+  # Answers the private names with the main VM's private address for devices on the
+  # VPN, and passes everything else to OCI's resolver. It listens only on this VM's
+  # private address (the Corefile's bind), which the internet can't reach; the VPN's
+  # Allowed IPs include it. It runs in the host's network, not behind a published port:
+  # the gateway's access rules filter only traffic it forwards, and they see a published
+  # port's container address (after Docker's DNAT), which no rule names, so default Deny
+  # would drop every query. Traffic to the VM itself skips those rules; the VM's own
+  # firewall must open port 53 (setup-vm.sh's OPEN_UDP_PORTS and OPEN_TCP_PORTS).
+  dns:
+    image: coredns/coredns:1.15.0
+    restart: unless-stopped
+    command: ["-conf", "/etc/coredns/Corefile"]
+    network_mode: host
+    configs:
+      - source: corefile
+        target: /etc/coredns/Corefile
+    labels:
+      # Compose recreates a container only when its own definition changes, not
+      # when a config it mounts does. The fingerprint covers the Corefile.
+      stack-hash: ${STACK_HASH:-}
+
+# One name per private site, never the whole domain: auth.<domain> and the public
+# sites must keep resolving to their public addresses.
+configs:
+  corefile:
+    content: |
+      . {
+        bind ${NETBIRD_VM_PRIVATE_IP:?set in services/config.env}
+        hosts {
+          ${MAIN_VM_PRIVATE_IP:?set in services/config.env} wiki.${DOMAIN} cloud.${DOMAIN} netbox.${DOMAIN} umami.${DOMAIN} shorti.${DOMAIN} defguard.${DOMAIN}
+          fallthrough
+        }
+        forward . 169.254.169.254
+        cache 30
+        errors
+      }
+  # Source NAT for traffic from devices on the VPN, in a table of its own. Declaring
+  # the table, deleting it and declaring it again makes the file safe to load at every
+  # start: nft applies the whole file at once, whether the table existed or not.
+  vpn_nat:
+    content: |
+      table inet vpn_nat
+      delete table inet vpn_nat
+      table inet vpn_nat {
+        chain postrouting {
+          type nat hook postrouting priority srcnat; policy accept;
+          iifname "wg0" oifname != "wg0" masquerade
+        }
+      }
+
+volumes:
+  edge-certs:
+  gateway-certs:
+
+networks:
+  web:
+    external: true

@@ -10,9 +10,9 @@ The [Caddy](https://caddyserver.com) reverse proxy in front of every site on the
 
 ## VPN-only sites
 
-A site file that starts with `import vpn_only` answers only NetBird addresses (`100.64.0.0/10`) and private ones (the VCN, for the watchtower's checks, and Docker's own networks). Everyone else gets a 403, *Only available over the VPN*. The name stays in public DNS, so its certificate keeps renewing; your devices reach the site through a NetBird DNS zone (see [Behind NetBird](../netbird/README.md#behind-netbird)).
+A site file that starts with `import vpn_only` answers only NetBird addresses (`100.64.0.0/10`) and private ones (the VCN, for the watchtower's checks and for [Defguard](../defguard/README.md)'s devices, which its gateway translates to the NetBird VM's private address; and Docker's own networks). Everyone else gets a 403, *Only available over the VPN*. The name stays in public DNS, so its certificate keeps renewing; your devices reach the site through a NetBird DNS zone (see [Behind NetBird](../netbird/README.md#behind-netbird)) or Defguard's DNS server (see [Defguard's edge](../defguard-edge/README.md)), which answers with the main VM's private address.
 
-Part of a site can be public while the rest stays private, with `handle` blocks: shorti's short links are public but creating links isn't (`shorti.caddy`), and Umami's tracker is public but its dashboard isn't (`umami.caddy`).
+Part of a site can be public while the rest stays private, with `handle` blocks: shorti's short links are public but creating links isn't (`shorti.caddy`), and Umami's tracker is public but its dashboard isn't (`umami.caddy`). Defguard's core (`defguard.caddy`) is entirely VPN-only; its public half lives on the NetBird VM, behind the [front door](../frontdoor/README.md).
 
 ## Setup
 

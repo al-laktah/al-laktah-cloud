@@ -95,6 +95,32 @@ endpoints:
     alerts:
       - type: ntfy
 
+  - name: defguard
+    group: sites
+    # Defguard's core, VPN-only like the wiki, so across the VCN (extra_hosts).
+    url: "https://defguard.${DOMAIN}/api/v1/health"
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
+      - "[RESPONSE_TIME] < 5000"
+      - "[CERTIFICATE_EXPIRATION] > 240h"
+    alerts:
+      - type: ntfy
+
+  - name: vpn
+    group: sites
+    # Defguard's edge, over the internet, as devices reach it to enroll and connect.
+    # health-grpc answers 200 only while the edge is connected to core: without core,
+    # nobody can enroll or start a connection, even though the page itself loads.
+    url: "https://vpn.${DOMAIN}/api/v1/health-grpc"
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
+      - "[RESPONSE_TIME] < 5000"
+      - "[CERTIFICATE_EXPIRATION] > 240h"
+    alerts:
+      - type: ntfy
+
   - name: ssh
     group: server
     # Across the VCN: SSH no longer answers on the public IP (only NetBird and the VCN).
@@ -102,6 +128,18 @@ endpoints:
     interval: 1m
     conditions:
       - "[CONNECTED] == true"
+    alerts:
+      - type: ntfy
+
+  - name: vpn gateway
+    group: server
+    # Defguard's gateway on the small VM, across the VCN: 200 while it's connected to
+    # core, 503 when not. WireGuard keeps running for 10 minutes after core goes away,
+    # so this goes red first.
+    url: "http://${NETBIRD_VM_PRIVATE_IP}:50067/health"
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
     alerts:
       - type: ntfy
 

@@ -1,6 +1,6 @@
 # Services
 
-Docker Compose stacks that run on the VMs. The main VM's stacks all sit behind one Caddy edge proxy. Each stack's folder has a README with its setup and day-to-day use.
+Docker Compose stacks that run on the VMs. The main VM's stacks all sit behind one Caddy edge proxy, and the NetBird VM's behind another, the front door. Each stack's folder has a README with its setup and day-to-day use.
 
 | Stack | URL | What it is |
 | --- | --- | --- |
@@ -12,7 +12,10 @@ Docker Compose stacks that run on the VMs. The main VM's stacks all sit behind o
 | [`umami/`](umami/README.md) | `umami.<domain>` | [Umami](https://umami.is): cookieless visit statistics for the wiki and public websites |
 | [`backup/`](backup/README.md) | | Nightly encrypted [restic](https://restic.net) backups of every service's data to OCI Object Storage, and how to restore them |
 | [`watchtower/`](watchtower/README.md) | | Runs on the separate watchtower VM. [Gatus](https://github.com/TwiN/gatus) monitors the sites and certificates, and a daily job verifies the backups read-only |
-| [`netbird/`](netbird/README.md) | `netbird.<domain>` | Runs on the separate NetBird VM. The [NetBird](https://netbird.io) VPN server and dashboard, behind a Caddy of its own. Its README also covers putting SSH and the private sites behind the VPN |
+| [`defguard/`](defguard/README.md) | `defguard.<domain>` | The [Defguard](https://defguard.net) VPN's core, VPN-only: users, devices, access rules and sign-in through Pocket ID, with its Postgres. Its README covers the setup wizard and the configuration |
+| [`defguard-edge/`](defguard-edge/README.md) | `vpn.<domain>` | Runs on the NetBird VM. Defguard's public half: the edge (enrollment), the gateway (WireGuard on UDP 443) and a DNS server for the private names |
+| [`frontdoor/`](frontdoor/README.md) | | Runs on the NetBird VM. Its Caddy, which publishes ports 80 and 443 there and serves `netbird.<domain>` and `vpn.<domain>` |
+| [`netbird/`](netbird/README.md) | `netbird.<domain>` | Runs on the NetBird VM. The [NetBird](https://netbird.io) VPN server and dashboard, now the fallback VPN. Its README also covers putting SSH and the private sites behind the VPN |
 
 [shorti](https://github.com/al-laktah/shorti) also runs on the VM, but it is built and deployed from its own repo (see [below](#apps-with-their-own-repo-shorti)). This repo only provides its DNS record and its site file in `edge/config/sites/`.
 
@@ -20,7 +23,7 @@ Docker Compose stacks that run on the VMs. The main VM's stacks all sit behind o
 
 - **DNS:** Terraform creates an A record for each hostname in `service_dns_names` (`terraform.tfvars`).
 - **Routing:** the [edge proxy](edge/README.md) terminates TLS and forwards each hostname to a container by name, over a shared external Docker network called `web`. Databases and caches stay on their own stack's private network.
-- **VPN-only sites:** a site file that starts with `import vpn_only` answers only NetBird addresses (and the VCN, for the watchtower); everyone else gets a 403. `auth` stays public, because you sign in to NetBird with it. See [Behind NetBird](netbird/README.md#behind-netbird).
+- **VPN-only sites:** a site file that starts with `import vpn_only` answers only VPN addresses: NetBird's, and the VCN's, which Defguard's devices arrive from (its gateway translates their addresses) and the watchtower checks from. Everyone else gets a 403. `auth` stays public, because you sign in to both VPNs with it. See [Behind NetBird](netbird/README.md#behind-netbird).
 - **Secrets:** they live in 1Password. Each stack commits an `.env.tpl` that contains only `op://` references. `deploy.sh` fills them in with `op inject` and writes the result straight to `.env` on the VM.
 - **On the VM:** each stack lives in `~/services/<service>`, and its data is in named Docker volumes (`docker volume ls`).
 
@@ -44,7 +47,8 @@ The script syncs the stack to `~/services/<service>`, writes its `.env` and runs
 2. [Outline](outline/README.md), [Homepage](homepage/README.md), [NetBox](netbox/README.md) and [Umami](umami/README.md), in any order.
 3. [Backups](backup/README.md), once the stacks that hold data are running.
 4. The [watchtower](watchtower/README.md), after the first backup.
-5. [NetBird](netbird/README.md), then [Behind NetBird](netbird/README.md#behind-netbird). Until its DNS zones exist, the VPN-only sites answer everyone with a 403.
+5. [NetBird](netbird/README.md) with the [front door](frontdoor/README.md), then [Behind NetBird](netbird/README.md#behind-netbird). Until its DNS zones exist, the VPN-only sites answer everyone with a 403.
+6. [Defguard](defguard/README.md), then [its edge](defguard-edge/README.md) on the NetBird VM, then Defguard's [configuration](defguard/README.md#configuration). NetBird stays as the fallback.
 
 ## Adding a service
 
@@ -60,7 +64,7 @@ The script syncs the stack to `~/services/<service>`, writes its `.env` and runs
    	reverse_proxy <container name on the web network>:<container port>
    }
    ```
-4. For a VPN-only site, add a NetBird DNS zone for its name (see [Behind NetBird](netbird/README.md#behind-netbird)), and its name to the gatus container's `extra_hosts` in `watchtower/compose.yaml`.
+4. For a VPN-only site, add its name in three places so both VPNs resolve it: a NetBird DNS zone (see [Behind NetBird](netbird/README.md#behind-netbird)), the `hosts` line of the Corefile in `defguard-edge/compose.yaml` (then deploy `defguard-edge`), and the DNS field of Defguard's location (see [Configuration](defguard/README.md#configuration)). Also add its name to the gatus container's `extra_hosts` in `watchtower/compose.yaml`.
 5. Add a tile to `homepage/config/services.yaml`, with a `siteMonitor` at the container's address on the `web` network.
 6. If it keeps data, add it to the [backups](backup/README.md) (the dump or volumes in `backup/`, the restore test in `watchtower/check/check.sh`, and the restore steps).
 7. Write `services/<name>/README.md` and link it from the table above.

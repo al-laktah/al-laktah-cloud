@@ -1,0 +1,53 @@
+# Defguard core: the VPN's management app (users, devices, locations, access rules) and
+# its sign-in, on the main VM. It's VPN-only (see edge/config/sites/defguard.caddy).
+# Its public parts, the edge (enrollment) and the gateway (WireGuard), run on the
+# small VM (services/defguard-edge); core connects out to both over gRPC and keeps
+# them configured. Core can live anywhere the edge and gateway can be reached from,
+# which is why it fits on the main VM next to Postgres.
+name: defguard
+
+services:
+  defguard:
+    image: ghcr.io/defguard/defguard:2.2.1
+    restart: unless-stopped
+    environment:
+      # The database is the only setting core takes from its environment. Everything
+      # else (its URL, the edge's URL, keys, the CA that signs the edge's and the
+      # gateway's certificates) is set in the setup wizard and kept in Postgres.
+      DEFGUARD_DB_HOST: defguard-postgres
+      DEFGUARD_DB_PORT: 5432
+      DEFGUARD_DB_NAME: defguard
+      DEFGUARD_DB_USER: defguard
+      DEFGUARD_DB_PASSWORD: ${POSTGRES_PASSWORD:?missing from .env.tpl}
+    # HTTP on 8000, for Caddy on the "web" network. Its gRPC port isn't published:
+    # core dials the edge and the gateway, never the other way round.
+    networks:
+      - default
+      - web
+    depends_on:
+      defguard-postgres:
+        condition: service_healthy
+
+  # Not "postgres": the backup stack also reaches Outline's database, which has that name.
+  defguard-postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: defguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: defguard
+    volumes:
+      # Postgres 18+ keeps its data in a versioned folder under /var/lib/postgresql.
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "defguard", "-d", "defguard"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres:
+
+networks:
+  web:
+    external: true

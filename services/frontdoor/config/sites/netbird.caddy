@@ -1,5 +1,5 @@
-# NetBird's own Caddy. {$DOMAIN} comes from services/config.env. The routes follow
-# the snippet NetBird's installer generates for Caddy.
+# NetBird (services/netbird). The routes follow the snippet NetBird's installer
+# generates for Caddy; the server and dashboard are reached on NetBird's own network.
 netbird.{$DOMAIN} {
 	# Management and signal speak gRPC, which needs HTTP/2 to the server: h2c is
 	# HTTP/2 without TLS, fine inside the stack's network.

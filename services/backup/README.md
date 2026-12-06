@@ -3,7 +3,7 @@
 [← All services](../README.md)
 
 Every night at 02:30 UTC, the `backup` stack:
-1. Dumps the Postgres databases of Outline, NetBox and Umami.
+1. Dumps the Postgres databases of Outline, NetBox, Umami and Defguard.
 2. Copies Pocket ID's and shorti's SQLite databases with SQLite's online backup, which stays consistent while the apps keep writing.
 3. Sends those copies, plus the uploaded files of Outline, NetBox and Pocket ID (and NetBox's scripts), to restic.
 
@@ -86,6 +86,13 @@ docker compose run --rm -v ~/restore:/restore backup restic restore latest --tar
   docker compose exec -T umami-postgres psql -q -U umami -d umami < ~/restore/staging/umami.sql
   docker compose start umami
   ```
+- **Defguard** (users, devices, the VPN's location and access rules, and the certificate authority that signed the edge's and the gateway's certificates):
+  ```sh
+  cd ~/services/defguard && docker compose stop defguard
+  docker compose exec -T defguard-postgres psql -q -U defguard -d defguard < ~/restore/staging/defguard.sql
+  docker compose start defguard
+  ```
+  The certificate authority comes back with the database, so the edge and the gateway on the small VM still trust core and need no new adoption. Devices keep working; restoring an older snapshot only forgets devices added since.
 - **Pocket ID** (users, passkeys, OIDC clients):
   ```sh
   cd ~/services/pocket-id && docker compose stop pocket-id

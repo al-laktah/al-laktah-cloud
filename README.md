@@ -3,7 +3,7 @@
 [![Terraform](https://github.com/al-laktah/al-laktah-cloud/actions/workflows/terraform.yml/badge.svg)](https://github.com/al-laktah/al-laktah-cloud/actions/workflows/terraform.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-My personal cloud on Oracle Cloud's **Always Free** tier, at no cost. Terraform builds the infrastructure: an Arm VM, its network, Cloudflare DNS records and remote state. The services on the VM, an Outline wiki, NetBox for documenting the network, Umami for visit statistics, passkey sign-in and a start page, run as Docker Compose stacks behind Caddy and are backed up every night. A second, tiny VM watches it all from outside, and a third runs a NetBird VPN server. Only sign-in, the VPN itself, the links of a URL shortener and an analytics tracker face the internet: SSH, the wiki and everything else answer only over the VPN.
+My personal cloud on Oracle Cloud's **Always Free** tier, at no cost. Terraform builds the infrastructure: an Arm VM, its network, Cloudflare DNS records and remote state. The services on the VM, an Outline wiki, NetBox for documenting the network, Umami for visit statistics, passkey sign-in and a start page, run as Docker Compose stacks behind Caddy and are backed up every night. A second, tiny VM watches it all from outside, and a third runs the public half of a Defguard VPN, whose private core lives on the main VM, with NetBird kept beside it as a fallback. Only sign-in, the VPN itself, the links of a URL shortener and an analytics tracker face the internet: SSH, the wiki and everything else answer only over the VPN.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ My personal cloud on Oracle Cloud's **Always Free** tier, at no cost. Terraform 
 flowchart LR
     tf["Terraform CLI<br/>(laptop or CI)"]
     client["Browser<br/>anyone on the internet"]
-    devices["Laptop / phone<br/>NetBird client"]
+    devices["Laptop / phone<br/>Defguard client<br/>(NetBird as fallback)"]
     phone["Phone<br/>ntfy alerts"]
 
     subgraph cloudflare["Cloudflare"]
@@ -25,7 +25,7 @@ flowchart LR
         subgraph vcn["VCN 10.0.0.0/16"]
             igw["Internet gateway"]
             bastion["OCI Bastion<br/>break-glass SSH"]
-            subgraph subnet["Public subnet 10.0.1.0/24<br/>security list: SSH only from inside the VCN<br/>NSGs per VM: web, WireGuard, STUN"]
+            subgraph subnet["Public subnet 10.0.1.0/24<br/>security list: SSH only from inside the VCN<br/>NSGs per VM: web, WireGuard, STUN, Defguard"]
                 subgraph vm["Ampere A1 VM · 2 OCPU · 12 GB RAM · Ubuntu 24.04"]
                     caddy["Caddy<br/>automatic HTTPS"]
                     outline["Outline wiki<br/>+ Postgres, Redis"]
@@ -34,14 +34,19 @@ flowchart LR
                     homepage["Homepage<br/>start page"]
                     netbox["NetBox<br/>+ Postgres, Redis"]
                     umami["Umami<br/>visit statistics + Postgres"]
+                    defguardcore["Defguard core<br/>VPN management + Postgres<br/>private"]
                     backup["backup<br/>restic, nightly"]
                 end
                 subgraph wt["Watchtower · AMD micro · 1/8 OCPU · 1 GB RAM"]
                     gatus["Gatus<br/>uptime + certificates"]
                     check["backup-check<br/>daily, read-only"]
                 end
-                subgraph nb["NetBird VM · AMD micro · 1/8 OCPU · 1 GB RAM<br/>own NSG: STUN"]
-                    netbird["NetBird server + dashboard<br/>behind its own Caddy"]
+                subgraph nb["NetBird VM · AMD micro · 1/8 OCPU · 1 GB RAM"]
+                    frontdoor["Caddy (frontdoor)<br/>automatic HTTPS"]
+                    edgeproxy["Defguard edge<br/>enrollment"]
+                    gateway["Defguard gateway<br/>WireGuard, UDP 443"]
+                    coredns["DNS<br/>the private names"]
+                    netbird["NetBird server + dashboard<br/>fallback VPN"]
                 end
             end
         end
@@ -54,11 +59,12 @@ flowchart LR
     client -->|1. resolve name| dns
     client -->|2. HTTPS: sign-in, short links, visit tracking| igw
     igw -->|HTTPS| caddy
-    caddy --> outline & pocketid & shorti & homepage & netbox & umami
+    caddy --> outline & pocketid & shorti & homepage & netbox & umami & defguardcore
     homepage -.->|OIDC sign-in| pocketid
     netbox -.->|OIDC sign-in| pocketid
-    homepage -.->|Gatus widget, across the VCN| gatus
     outline -.->|OIDC sign-in| pocketid
+    defguardcore -.->|OIDC sign-in| pocketid
+    homepage -.->|Gatus widget, across the VCN| gatus
     backup -->|instance principal, read-write| backups
     check -->|instance principal, read-only| backups
     netbird -->|instance principal, read-write| nbbackups
@@ -67,21 +73,27 @@ flowchart LR
     gatus -.->|private sites, SSH: across the VCN| vm
     check -->|daily result| gatus
     gatus -->|alerts| phone
-    devices -->|sign in, find peers| igw
-    devices ==>|WireGuard: SSH and the private sites| vm
-    bastion -.->|SSH to a private IP, if NetBird is down| vm
-    igw -->|HTTPS, STUN| netbird
+    defguardcore -->|gRPC, mutual TLS: configures| edgeproxy & gateway
+    devices -->|enroll, sign in with a passkey| igw
+    igw -->|HTTPS| frontdoor
+    frontdoor --> edgeproxy & netbird
+    igw -->|STUN| netbird
+    devices ==>|WireGuard, UDP 443| gateway
+    gateway ==>|SSH and the private sites, across the VCN| vm
+    devices -.->|lookups, through the tunnel| coredns
+    devices -.->|fallback: the NetBird mesh| vm
+    bastion -.->|SSH to a private IP, if the VPNs are down| vm
 ```
 
 - **Compute:** one Ampere A1 (Arm) VM with **2 OCPUs, 12 GB RAM and a 50 GB boot volume**, running Ubuntu 24.04.
-- **Network:** a dedicated VCN and public subnet. The subnet's security list lets SSH in only from inside the VCN; each VM gets just the ports it needs through network security groups: HTTPS for the two VMs that serve public sites, STUN for NetBird, and WireGuard for all three. Logins are key-only: the keys in `ssh_public_keys`, YubiKey `sk-` keys included.
-- **Access:** day to day, SSH and the private sites go through NetBird. If NetBird itself is down, an OCI Bastion session reaches any VM's SSH from inside the VCN (see [Break-glass access](#break-glass-access)).
+- **Network:** a dedicated VCN and public subnet. The subnet's security list lets SSH in only from inside the VCN; each VM gets just the ports it needs through network security groups: HTTPS for the two VMs that serve public sites, STUN for NetBird, WireGuard for all three, and Defguard's gRPC ports on the NetBird VM, open only to the main VM. Logins are key-only: the keys in `ssh_public_keys`, YubiKey `sk-` keys included.
+- **Access:** day to day, SSH and the private sites go through Defguard, with NetBird as the fallback. If both are down, an OCI Bastion session reaches any VM's SSH from inside the VCN (see [Break-glass access](#break-glass-access)).
 - **DNS:** a Cloudflare A record (`dns_name`) that follows the VM's public IP, plus one for each website in `service_dns_names`. They are DNS-only, so SSH goes straight to the VM and the websites get their HTTPS certificates on the VM itself.
 - **State:** a private, versioned Object Storage bucket with automatic locking, created by a separate `bootstrap/` config.
 - **Services:** Docker Compose stacks in [`services/`](services/README.md). They sit behind one Caddy reverse proxy that handles HTTPS for every site, and Pocket ID gives them passkey sign-in.
 - **Backups:** every night, restic encrypts the services' databases and files and uploads them to a separate Object Storage bucket, keeping 7 daily, 4 weekly and 6 monthly snapshots. The VM signs in as itself, so it holds no cloud credentials.
 - **Watchtower:** an Always Free AMD micro VM. Gatus checks the sites, SSH and certificates every minute and alerts your phone through ntfy. A daily job independently verifies the backups, read-only: it checks they're recent, re-reads the data and restores the databases to prove they load.
-- **VPN:** the second AMD micro runs [NetBird](https://netbird.io)'s control server: sign-in, peer discovery, a relay and STUN for a WireGuard mesh. Devices connect to each other directly whenever they can. A network security group opens STUN's UDP port on that VM only. Its data is backed up nightly to a bucket of its own, and the watchtower verifies those backups too.
+- **VPN:** [Defguard](https://defguard.net), split by exposure. Its core (users, devices, access rules, and sign-in through Pocket ID with a passkey as the second factor) runs privately on the main VM. Only its edge, where devices enroll, and its WireGuard gateway, on UDP 443, run on the second AMD micro and face the internet; core configures both over gRPC with mutual TLS, from the main VM only. A small DNS server beside them answers the private names. [NetBird](https://netbird.io)'s control server still runs on that VM as a fallback; its data is backed up nightly to a bucket of its own, and the watchtower verifies those backups too.
 
 All of it fits inside the Always Free allowance: the whole A1 allowance (2 OCPUs, 12 GB), both AMD micro VMs, 150 of the 200 GB of block storage (three 50 GB boot volumes), and a small part of the 20 GB of Object Storage.
 
@@ -91,7 +103,8 @@ All of it fits inside the Always Free allowance: the whole A1 allowance (2 OCPUs
 - **Guard rails as code.** Variable validation rejects anything beyond the free tier and catches malformed IDs before any API call is made.
 - **Remote state done properly.** The bucket is bootstrapped separately (the chicken-and-egg problem), versioned for recovery, locked against concurrent runs and protected with `prevent_destroy`.
 - **Working around real platform limits.** OCI's API rejects FIDO2 (`sk-`) SSH keys, so keys go in via cloud-init `user_data`. `ignore_changes` stops new image releases from forcing a rebuild.
-- **Almost nothing exposed.** Only sign-in (Pocket ID), the VPN server, shorti's short links and Umami's tracker face the internet; creating links stays private, so the shortener can't be used to spread spam, and Umami's dashboard stays private too. SSH and the private sites answer only to NetBird's addresses, enforced twice: by OCI's firewalls for SSH, and by Caddy for the sites. A switch in `terraform.tfvars` (`ssh_allowed_cidr`) opened SSH during the migration, and an OCI Bastion is the way in that doesn't depend on the VPN.
+- **Almost nothing exposed.** Only sign-in (Pocket ID), the VPN server, shorti's short links and Umami's tracker face the internet; creating links stays private, so the shortener can't be used to spread spam, and Umami's dashboard stays private too. SSH and the private sites answer only over the VPN, enforced twice: by OCI's firewalls for SSH, and by Caddy for the sites. A switch in `terraform.tfvars` (`ssh_allowed_cidr`) opened SSH during the migration, and an OCI Bastion is the way in that doesn't depend on the VPN.
+- **A segmented VPN.** The VPN's management and its public face live apart: Defguard's core, with its database and certificate authority, sits on the main VM behind the VPN itself, while the small VM exposes only enrollment and WireGuard and keeps none of Defguard's data, just the certificates core issued it. Access rules on the gateway limit friends to the websites. They can't filter traffic to the gateway's own VM, so its few open ports are DNS and ones that need a key or a certificate. Every connection starts with a passkey sign-in. Running NetBird beside it shows the trade-offs: Defguard's gateway is plain WireGuard over UDP 443 with no TCP fallback, so a network that blocks UDP blocks it, while NetBird relays over TCP 443; and Defguard filters at one gateway, while NetBird filters on every peer.
 - **No credentials on the server.** The VM writes its backups as an OCI *instance principal*: a dynamic group plus a policy that limits it to one bucket. Nothing on the VM could leak access to anything else.
 - **Backups you can restore from.** Consistent database copies (`pg_dump`, and SQLite's online backup), encrypted and deduplicated by restic, with a retention schedule, nightly integrity checks and a documented restore procedure.
 - **Verification from outside.** A separate VM, with read-only access, proves daily that the backups are fresh, intact and restorable, and monitors the sites. Its own silence is caught too: by a heartbeat in Gatus, and by an external dead-man's switch.
@@ -112,15 +125,16 @@ All of it fits inside the Always Free allowance: the whole A1 allowance (2 OCPUs
 | `network.tf` | VCN, internet gateway, route table, security list, subnet, and the shared network security groups (web, WireGuard) |
 | `compute.tf` | Image and shape lookups, and the A1 VM itself |
 | `dns.tf` | Cloudflare A records pointing at the VM, its own and one per website (DNS only, not proxied) |
-| `watchtower.tf` | The watchtower VM (Always Free AMD micro), and the network security group that lets only the main VM read Gatus |
-| `netbird.tf` | The NetBird VPN server (the second AMD micro), with its own network security group for STUN |
-| `bastion.tf` | The OCI Bastion, for break-glass SSH when NetBird is down |
+| `watchtower.tf` | The watchtower VM (Always Free AMD micro), and the network security group that lets only the main VM and the NetBird VM (Defguard's gateway) read Gatus |
+| `netbird.tf` | The NetBird VM (the second AMD micro), home of the NetBird server and Defguard's edge and gateway, with its own network security group for STUN |
+| `defguard.tf` | The Defguard network security group: the edge's and the gateway's gRPC ports, open only to the main VM, and the gateway's health port, open only to the watchtower |
+| `bastion.tf` | The OCI Bastion, for break-glass SSH when the VPNs are down |
 | `backup.tf` | Dynamic groups and policies: the main VM and the NetBird VM may each write to their own backups bucket, and the watchtower may only read them |
 | `outputs.tf` | Values printed after `apply`: IPs and hostnames, the VMs' private IPs, the bastion's ID and the settings for `services/config.env` |
 | `terraform.tfvars.example`, `backend.hcl.example`, `terraform.env.example` | Templates for your personal values |
 | `bootstrap/` | A separate config for the long-lived buckets, Terraform state and backups, that must outlive the VM |
-| `host/setup-vm.sh` | Prepares a VM itself: updates, its own firewall, Docker, log rotation, and joining NetBird |
-| `services/` | Docker Compose stacks (Caddy, Pocket ID, Outline, NetBox, Umami, Homepage, backups, the watchtower's Gatus and backup checks, and NetBird) and `deploy.sh`. See [services/README.md](services/README.md) |
+| `host/setup-vm.sh` | Prepares a VM itself: updates, its own firewall (including forwarding for Defguard's gateway), Docker, log rotation, and joining NetBird |
+| `services/` | Docker Compose stacks (Caddy, Pocket ID, Outline, NetBox, Umami, Homepage, Defguard, backups, the watchtower's Gatus and backup checks, and the NetBird VM's front door, Defguard edge and NetBird) and `deploy.sh`. See [services/README.md](services/README.md) |
 | `.github/workflows/terraform.yml` | CI: `fmt` and `validate` for both Terraform configs, `docker compose config` for every stack, and ShellCheck for every script |
 
 Personal values live only in git-ignored files: `terraform.tfvars`, `bootstrap/terraform.tfvars`, `backend.hcl` and `terraform.env`. Secrets never touch the repo: the OCI API key stays in `~/.oci`, and the Cloudflare token stays in your password manager.
@@ -270,7 +284,7 @@ terraform apply -replace=oci_core_instance.arm_vm   # rebuild the VM on purpose 
 - **"Out of host capacity"** means there is no free A1 capacity in that availability domain right now. Set `availability_domain_index = 1` (or `2`, if your region has 3 ADs), or retry later. Upgrading the account to Pay As You Go usually fixes this, and resources within the Always Free limits remain free.
 - **Keep `availability_domain_index` matching where the VM actually is.** An instance can't move between availability domains, so changing it means destroy and recreate.
 - **SSH keys are fixed at launch.** They reach the VM through cloud-init `user_data` (OCI's own `ssh_authorized_keys` field rejects YubiKey `sk-` keys), and OCI rejects changes to `user_data` after an instance starts. To add or remove a key later, edit `~/.ssh/authorized_keys` on the VM, or update `ssh_public_keys` and rebuild with `-replace`.
-- **SSH answers only inside the VCN.** From your laptop, SSH goes through NetBird; if NetBird is down, use the Bastion (below). To open SSH to the internet again, for example on a fresh setup before NetBird runs, set `ssh_allowed_cidr = "0.0.0.0/0"`.
+- **SSH answers only inside the VCN.** From your laptop, SSH goes through the VPN (Defguard, or NetBird as the fallback); if both are down, use the Bastion (below). To open SSH to the internet again, for example on a fresh setup before a VPN runs, set `ssh_allowed_cidr = "0.0.0.0/0"`.
 - **Idle reclamation.** Oracle may reclaim an Always Free VM if, over 7 days, its 95th-percentile CPU, network *and* memory utilisation are all under 20%.
 - **The VM has its own firewall too.** Oracle's Ubuntu images ship with restrictive `iptables` rules that allow only SSH, so ports 80 and 443 also have to be opened on the VM itself (`host/setup-vm.sh` does that). Any other port takes both changes: a rule in OCI (the subnet's security list in `network.tf`, or a VM's own network security group like the one in `netbird.tf`) *and* the VM's firewall.
 - **State locking.** `plan` and `apply` hold a lock in the bucket, so two runs can't collide. If a run is killed and leaves a stale lock, the next run prints its ID; clear it with `terraform force-unlock <LOCK_ID>`. Previous state versions are under the bucket's object version history in the Console.
@@ -278,7 +292,7 @@ terraform apply -replace=oci_core_instance.arm_vm   # rebuild the VM on purpose 
 
 ## Break-glass access
 
-If NetBird is down, SSH to a VM through the OCI Bastion instead. A session lasts up to 3 hours and only accepts the public key it was created with (an Ed25519 or RSA key; not a YubiKey `sk-` key).
+If the VPNs are down, SSH to a VM through the OCI Bastion instead. A session lasts up to 3 hours and only accepts the public key it was created with (an Ed25519 or RSA key; not a YubiKey `sk-` key).
 
 1. In the OCI Console, open **Identity & Security → Bastion → breakglass → Create session**:
    - **Session type:** SSH port forwarding session

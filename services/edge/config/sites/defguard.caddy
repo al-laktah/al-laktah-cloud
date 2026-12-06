@@ -1,0 +1,6 @@
+# Defguard core (services/defguard): VPN-only. Its public parts, enrollment and
+# WireGuard, live on the small VM as vpn.<domain> (services/frontdoor).
+defguard.{$DOMAIN} {
+	import vpn_only
+	reverse_proxy defguard:8000
+}

@@ -50,6 +50,7 @@ resource "oci_core_instance" "netbird" {
       oci_core_network_security_group.netbird.id,
       oci_core_network_security_group.web.id,
       oci_core_network_security_group.wireguard.id,
+      oci_core_network_security_group.defguard.id, # Defguard's edge and gateway also run here
     ]
   }
 
