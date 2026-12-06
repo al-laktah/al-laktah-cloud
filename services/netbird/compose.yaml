@@ -9,7 +9,7 @@ name: netbird
 services:
   # Management, signal, relay and STUN in one process.
   server:
-    image: netbirdio/netbird-server:0.83.1
+    image: netbirdio/netbird-server:0.84.1
     restart: unless-stopped
     command: ["--config", "/etc/netbird/config.yaml"]
     ports:
@@ -26,7 +26,7 @@ services:
       - data:/var/lib/netbird
 
   dashboard:
-    image: netbirdio/dashboard:v2.97.0
+    image: netbirdio/dashboard:v2.100.0
     restart: unless-stopped
     environment:
       NETBIRD_MGMT_API_ENDPOINT: https://netbird.${DOMAIN}
